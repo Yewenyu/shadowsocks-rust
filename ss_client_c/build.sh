@@ -133,9 +133,23 @@ module ${LIB_NAME} {
 EOF
 cp "$MODULEMAP_PATH_DEVICE" "$SIM_HEADERS_DIR/module.modulemap"
 
-# 拆分架构
+# 设备切片：取 universal 中的 arm64
 lipo "$DEVICE_DIR/$STATIC_LIB" -thin arm64 -output "$DEVICE_DIR/$STATIC_LIB"
-lipo "$SIM_DIR/$STATIC_LIB" -remove arm64 -output "$SIM_DIR/$STATIC_LIB"
+
+# 模拟器切片：arm64 与 x86_64 必须分别针对模拟器构建后再合并。
+# 历史实现用 `lipo -remove arm64` 剔除了模拟器 arm64，导致 xcframework 只产出
+# ios-x86_64-simulator，Apple Silicon 模拟器无可用切片。
+IOS_SIM_ARM64_TARGET="aarch64-apple-ios-sim"
+IOS_SIM_X86_64_TARGET="x86_64-apple-ios"
+echo "📦 构建 iOS 模拟器 arm64 ($IOS_SIM_ARM64_TARGET)..."
+CARGO_TARGET_DIR=${CARGO_TARGET_DIR} cargo build --release --target "$IOS_SIM_ARM64_TARGET"
+echo "📦 构建 iOS 模拟器 x86_64 ($IOS_SIM_X86_64_TARGET)..."
+CARGO_TARGET_DIR=${CARGO_TARGET_DIR} cargo build --release --target "$IOS_SIM_X86_64_TARGET"
+
+SIM_ARM64_LIB="${CARGO_TARGET_DIR}/${IOS_SIM_ARM64_TARGET}/release/${STATIC_LIB}"
+SIM_X86_64_LIB="${CARGO_TARGET_DIR}/${IOS_SIM_X86_64_TARGET}/release/${STATIC_LIB}"
+[ -f "$SIM_ARM64_LIB" ] && [ -f "$SIM_X86_64_LIB" ] || { echo "❌ 未找到模拟器产物"; exit 1; }
+lipo -create "$SIM_ARM64_LIB" "$SIM_X86_64_LIB" -output "$SIM_DIR/$STATIC_LIB"
 
 # --- 处理 macOS ---
 echo "🔗 合并 macOS 架构..."
